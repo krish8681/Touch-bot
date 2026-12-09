@@ -24,7 +24,7 @@ jobs:
       - name: Make gradlew runnable
         run: chmod +x gradlew
 
-      - name: Unit tests (strategy math, engine flow)
+      - name: Unit tests (score, triggers, exits)
         run: ./gradlew --no-daemon testDebugUnitTest
 
       - name: Build APK
@@ -32,7 +32,7 @@ jobs:
 
       - uses: actions/upload-artifact@v5
         with:
-          name: NiftyRegimeBot-APK
+          name: NiftyConfluence-APK
           path: app/build/outputs/apk/release/*.apk
           if-no-files-found: error
 
@@ -43,14 +43,14 @@ jobs:
           path: app/build/reports/tests/
 
       - name: Publish APK as a download (GitHub release)
-        if: github.ref == 'refs/heads/nifty-regime-bot'
+        if: github.ref == 'refs/heads/nifty-confluence'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           VER=$(grep -oP 'def appVersion = "\K[^"]+' app/build.gradle)
-          TAG="nifty-regime-bot-v$VER"
+          TAG="nifty-confluence-v$VER"
           gh release delete "$TAG" -y --cleanup-tag || true
           gh release create "$TAG" app/build/outputs/apk/release/*.apk \
             --target "$GITHUB_SHA" --prerelease \
-            --title "Nifty Regime Bot v$VER" \
-            --notes "Paper mode by default; live switch in Settings (needs a Dhan-registered static IP). File: NiftyRegimeBot-v$VER-release.apk. Built from $GITHUB_SHA."
+            --title "Nifty Confluence v$VER" \
+            --notes "Paper mode by default; live switch in Settings (needs a Dhan-registered static IP). File: NiftyConfluence-v$VER-release.apk. Built from $GITHUB_SHA."

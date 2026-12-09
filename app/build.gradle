@@ -2,20 +2,20 @@ plugins {
     id 'com.android.application'
 }
 
-def appVersion = "2.0"
+def appVersion = "1.0"
 
 android {
-    namespace 'com.krish.niftyregimebot'
+    namespace 'com.krish.niftyconfluence'
     compileSdk 35
 
     defaultConfig {
-        applicationId "com.krish.niftyregimebot"
+        applicationId "com.krish.niftyconfluence"
         minSdk 26
         targetSdk 35
-        versionCode 5
+        versionCode 1
         versionName appVersion
         // Shown on the phone: the version is part of the app name.
-        resValue "string", "app_name", "Nifty Regime Bot v" + appVersion
+        resValue "string", "app_name", "Nifty Confluence v" + appVersion
     }
 
     buildFeatures {
@@ -37,7 +37,7 @@ android {
 
     applicationVariants.all { variant ->
         variant.outputs.all {
-            outputFileName = "NiftyRegimeBot-v${appVersion}-${variant.buildType.name}.apk"
+            outputFileName = "NiftyConfluence-v${appVersion}-${variant.buildType.name}.apk"
         }
     }
 

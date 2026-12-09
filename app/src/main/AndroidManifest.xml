@@ -41,7 +41,7 @@
             android:exported="false">
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
-                <action android:name="com.krish.niftyregimebot.MORNING_CHECK" />
+                <action android:name="com.krish.niftyconfluence.MORNING_CHECK" />
             </intent-filter>
         </receiver>
     </application>

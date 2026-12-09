@@ -1,137 +1,87 @@
-# Nifty Regime Bot
+# Nifty Confluence
 
-An Android app that trades NIFTY options on Dhan by itself.
+An Android app that trades NIFTY options on Dhan with the **NIFTY Flow Confluence** strategy.
 It runs fully on the phone. No PC or server is needed.
 
-**Paper mode is on by default.** In paper mode no real orders are sent. Live mode is a switch in Settings.
+**Paper mode is on by default.** No real orders are sent until you switch Live on in Settings.
 
-## What it does, in simple words
+## The strategy in simple words
 
-1. **Reads the trend** from NIFTY bars (5-min for intraday, 60-min for weekly).
-   It uses EMA 9 vs EMA 21 and ADX(14). It follows the trend; it does not predict it.
-   A new trend must show on 2 bars in a row before the bot believes it.
-2. **Reads how costly options are** (IV). It uses India VIX compared with the last year.
-   Low = bottom 30%, High = top 40%. If VIX is not available it uses the ATM option's IV.
-3. **Picks one hedged strategy** from this grid. There is never a naked sell.
+It follows the trend. It does not try to predict it. It only buys options (or debit spreads).
+It never sells a naked option.
 
-   | Trend    | IV low              | IV normal           | IV high           |
-   |----------|---------------------|---------------------|-------------------|
-   | UP       | Bull call spread    | Bull call spread    | Bull put spread   |
-   | DOWN     | Bear put spread     | Bear put spread     | Bear call spread  |
-   | SIDEWAYS | Long call butterfly | Iron condor         | Iron condor       |
+1. **Before the open** — you tap the FII bias on Home (net long / neutral / short). India VIX decides what to buy.
+2. **Hard filters (all must pass)** — entries only 09:30–14:45; the option's bid-ask is at most ₹1 and at most 1% of its price;
+   the 5-min ATR is not in the quietest 20% of the last 20 days.
+3. **Regime** — UP: futures above VWAP and 30+ of 50 NIFTY stocks up. DOWN: below VWAP and 20 or fewer up. Otherwise no trade.
+4. **Triggers (checked on every 1-minute futures bar)**
+   - **A, VWAP pullback:** price came within 0.3 × ATR of VWAP, then a 1-min bar closes above the previous bar's high (below its low for puts).
+   - **B, breakout:** a 1-min bar closes beyond the day's high (or low) with volume speed at least 1.5 × normal.
+5. **Score (0–10)**
 
-4. **Sizes the trade** so the worst case (max loss + charges) fits your "max loss per trade" setting.
-5. **Places the legs one by one.** Buy legs go first, so you are never short without a hedge.
-   If a later leg fails, the filled legs are closed again.
-6. **Exits** at the first of:
-   - Target: 50% of max profit (credit), 60% (debit), 40% (butterfly)
-   - Stop: 50% of max loss
-   - Trend flips against the trade (iron condor: only on a strong trend, ADX ≥ 25)
-   - Time: INTRADAY closes at 15:15. WEEKLY closes from 15:15 on the day before expiry.
-   - Your EMERGENCY EXIT button
-   Exits buy back short legs first.
+   | # | Indicator | Call side (put side is the mirror) | Points |
+   |---|---|---|---|
+   | 1 | Relative volume | 1.5 × normal or more | +1 |
+   | 2 | Cumulative delta | rising over 5 min, at a new high | +2 (rising only: +1) |
+   | 3 | Order book imbalance | buy qty ÷ sell qty ≥ 1.3 | +1 |
+   | 4 | OI + price | long buildup +2, short covering +1 | +2 / +1 |
+   | 5 | PCR | rising over 15 min | +1 |
+   | 6 | Tick (volume) speed | 1.5 × the last 5 min | +1 |
+   | 7 | Breadth | 35+ stocks up | +1 |
+   | 8 | FII bias | same direction | +1 |
 
-## Safety rules built in
+   6 or more = full size. 5 = half size. 4 or less = skip.
+6. **What to buy** — VIX below 18: an ATM or 1-in-the-money option (delta near 0.55).
+   VIX above 18, or VIX up more than 8% today: a debit spread (buy that option, sell 2 strikes out-of-the-money).
+7. **Exits, all on the NIFTY futures price**
+   - Stop: 1 × ATR (Setup A: just beyond VWAP if that is closer; never under 0.5 × ATR).
+   - Target 1 at 1.5R: book half, move the stop to breakeven (with 1 lot: just move the stop).
+   - Then trail: exit when a 1-min bar closes back across VWAP, or after a 1 × ATR pullback from the best price.
+   - Flow turns: cumulative delta against the trade for 3 minutes while price stalls, or OI flips against it.
+   - Time stop: not +0.5R after 10 minutes. Safety: the option lost 40% of its price.
+   - Hard exit 15:10.
+8. **Risk** — lots = max loss per trade ÷ (stop points × delta × lot size), with a 1.2 safety margin.
+   Max 4 trades a day. Stop for the day after 2 losses in a row or at the daily loss limit. One trade at a time.
 
-- New trades only 09:45–14:30. Max 3 trades a day. Stops after 2 losses in a row.
-- Daily loss limit (default ₹20,000). 10-minute wait after each exit.
-- Never trades the contract that expires today. WEEKLY needs at least 3 days left to expiry.
-- Only LIMIT orders.
-- Open positions are saved, so a WEEKLY trade survives a phone restart.
-- Every minute in live mode the bot checks Dhan's positions and warns if they do not match.
+## Where the data comes from (Dhan)
 
-## v2.0 — clean rewrite
+- NIFTY futures (near month) full packets: price, VWAP (Dhan's average traded price), volume, order book totals, OI.
+- NIFTY 50 stocks: live prices and previous close, for breadth. The list is editable in Settings.
+- NIFTY index and India VIX live; VIX previous close from daily history.
+- Option chain every 12 seconds: prices, deltas, OI (for PCR).
+- History at start: 20 days of 5-min futures bars (ATR and normal volume per time slot) and today's 1-min bars.
+- Ids come from Dhan's instrument list (downloaded once a week and at each futures expiry).
 
-Same trading rules as v1.3, rebuilt as small parts. The full strategy is written up in the doc
-"Nifty Regime Bot — Strategy and Rules (v2.0)".
+Dhan does not say if a trade was a buy or a sell, so cumulative delta classes each volume change:
+price at the ask = buy, at the bid = sell, otherwise up-tick = buy, down-tick = sell.
 
-Brain (`core/`, plain Java, 48 tests):
+## Tuning
+
+Every minute the app writes one CSV row with all 12 indicators, the regime, triggers, both scores and the action
+(Signals tab → Share today's minute log). Run paper mode for 2–3 weeks, then tune the score thresholds.
+Judge by profit factor and drawdown (Trades tab), not win rate.
+
+## Code
+
+Brain (`app/src/main/java/com/krish/niftyconfluence/core/`, plain Java, unit-tested):
 
 | Part | Job |
 | --- | --- |
-| `Engine` | Joins the parts; one decision per closed bar, exits every second |
-| `BarBook` | Bars, Dhan bar sync and repair, trend reading (5/60-min + 15-min check) |
-| `IvGauge` | IV level from India VIX percentile (ATM IV fallback) |
-| `StrategyGrid` | Trend × IV → one hedged strategy (INTRADAY debit-only) |
-| `EntryGate` | Time, limits, cool-down, filters, charges check |
+| `FlowTracker` | Futures tape: VWAP, cumulative delta, order book imbalance, OI state, 1-min bars, ATR, relative volume, tick speed |
+| `Breadth` | NIFTY 50 stocks up / down |
+| `PcrTracker` | Put-call ratio and its 15-min change |
+| `Signals` | Regime, score card, spread mode |
+| `Engine` | Joins the parts: one decision per 1-min bar, exits every second |
 | `StrategyBuilder` / `Sizer` | Strikes and lots |
-| `OrderRunner` | Legs one by one, legging guard, unwind, never-give-up exits |
-| `ExitRules` | Target, stops, time, expiry, event, gap |
-| `Ledger` | Position and trade bookkeeping after charges |
-| `Backtester` | Replays history through the same Engine |
+| `OrderRunner` / `Ledger` / `PaperBroker` | Orders (LIMIT only), half exits, bookkeeping |
 
-App: `BotService` (runs it) · `DhanLink` (all Dhan traffic) · `Alerts` · `StatusBuilder` ·
-`MainActivity` + `SettingsScreen` + `Ui` (screens) · `BacktestRunner` · `Reminder`.
+App: `BotService` · `DhanLink` · `DhanFeed` · `ScripMaster` · `MainActivity` · `SettingsScreen` · `StatusBuilder` · `Journal`.
 
-## What's new in v1.3 (each can be switched off in Settings → Entry filters)
+The order, feed and token code is reused from Nifty Regime Bot v2.0.
 
-- **15-min trend check** (INTRADAY): the 15-minute trend must agree with the 5-minute trend.
-- **Chop filter**: no trend trade while ADX is falling, or when the day's range is under 0.25% of NIFTY.
-- **Open-interest check** (off by default): skip a bullish trade if the put-call ratio fell over 10% since 09:30, and the reverse.
-- **Event days**: no entries on RBI policy / Budget days (2026-27 built in; add more in Settings).
-  WEEKLY skips trades with an event before expiry and closes at 15:15 the trading day before an event.
-- **Cool-down**: 3 minutes after a win, 10 after a loss, none after a trend-flip exit (new trend may trade at once).
-- **Legging guard**: if NIFTY moves more than 25 points while legs are being placed, the entry is undone.
-- **Gap check** (WEEKLY): exit at the open if NIFTY gaps 0.8% or more against the trade.
-- **Self-test on Home**: Dhan login, bars, VIX history, live VIX, option prices, order-book depth, token renew, open interest.
-- The Test tab shows which filters were on, and now loads open interest too.
+## Install
 
-## What's new in v1.2
-
-- **Test tab (backtest).** Runs the bot's own rules over the last 30/60/90 days of NIFTY and option
-  prices from Dhan (expired options data), with your settings and charges. Shows trades, win rate,
-  net after charges, worst losing streak, drawdown, results per strategy, and why trades were skipped.
-  Limits: bar prices with a small bid/ask gap; next-week options only ATM±3 strikes; VIX = previous close.
-- **INTRADAY uses debit trades only** (bull call / bear put spreads). Credit spreads and the iron condor
-  are WEEKLY only, because time decay inside one day is small. INTRADAY sideways = no trade
-  (or a butterfly, if you switch it on in Settings).
-- **Charges check.** A trade is skipped if its profit target is less than 3× its charges.
-- **Fairer stop.** The stop uses a fair value: a leg with a wide bid/ask gap (over 5%) is valued at mid.
-  A hard stop at 80% of max loss still uses the close-now value. Target still uses the close-now value.
-
-## Data handling (v1.1)
-
-- **Bars match Dhan's chart.** After each bar closes the bot fetches Dhan's own copy and uses it.
-  Every 10 minutes it also repairs any bar that was wrong or missing (feed gaps).
-  If Dhan's copy does not come within a minute and the bot's own bar is incomplete
-  (it missed the bar's start), it makes no new entry and no trend exit on that bar.
-- **Paper fills use market depth.** A paper order only takes the quantity shown in the 5-level
-  order book within its limit, at worse prices as it goes deeper. Big orders can fill in parts.
-- **Dhan token.** The bot shows the token's age. Between 20 and 24 hours it renews the token by itself
-  (Dhan's RenewToken, for tokens made on Dhan Web). If that fails you get an alert.
-  You can paste a new token in Settings while the bot runs; it reconnects without a restart.
-- **Morning check.** Around 09:00 on trading days, if a position is saved but the bot is not running,
-  you get an alert. The phone is kept awake for the whole session (renewed every 30 minutes).
-- **NSE holidays.** All 2026 holidays are built in (24 Nov 2026 is one). WEEKLY exits on the last
-  trading day before expiry. Add next year's dates in Settings.
-- **India VIX check.** Home shows a warning if VIX history or live VIX ticks are missing.
-- Paper mode no longer polls Dhan's positions and funds every minute.
-
-## How to use
-
-1. Install `NiftyRegimeBot-v2.0-release.apk`.
-2. Settings → paste Dhan **Client ID** and **access token**. Check the lot size (65) and tick the box.
-3. Choose INTRADAY or WEEKLY. Set your max loss per trade. Save.
-4. Settings → Battery → set the app to **Unrestricted**.
-5. Home → **Start bot**, wait for READY, then **Start trading**.
-6. Watch the Decisions tab to see why each trade was or was not taken.
-
-## Live mode
-
-Live mode places **real orders with real money**.
-Since 1 April 2026, SEBI rules need API orders to come from a **static IP registered with Dhan**.
-Orders from any other IP are refused with error **DH-905**. Phone mobile data does not have a fixed IP,
-so live orders from the phone will fail unless you route through a registered static IP.
-Run paper mode for a few weeks first and check that the Trades tab is positive after charges.
-
-## Build
-
-GitHub Actions builds the APK on every push (`.github/workflows/build-apk.yml`).
-On the `nifty-regime-bot` branch it also publishes a release named `nifty-regime-bot-v<version>`.
-Each new version gets a new file name and the version shows in the app name.
-
-- Brain (plain Java, tested): `app/src/main/java/com/krish/niftyregimebot/core/`
-- Android parts: `BotService` (runs the bot), `MainActivity` (screen), `DhanApi`, `DhanFeed`, `DhanLiveBroker`
-- Tests: `./gradlew testDebugUnitTest`
-
-This is a tool, not advice. Options can lose money quickly.
+1. Download `NiftyConfluence-v1.0-release.apk` from the GitHub release `nifty-confluence-v1.0`.
+2. Settings: Dhan client ID and access token, max loss per trade, lot size (tick "I checked"). Save.
+3. Home: Start bot → wait for the self-test ticks → set FII bias → Start trading.
+4. Set the app's battery use to Unrestricted so Android does not stop it.

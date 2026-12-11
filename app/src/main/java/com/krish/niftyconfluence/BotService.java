@@ -145,6 +145,7 @@ public final class BotService extends Service implements DhanLink.Host {
             engine.onTimer(System.currentTimeMillis());
             engine.setAvailableFunds(cfg.capital + engine.day().realizedPnl);
             engine.setFiiBias(settings.fiiBiasToday());
+            FiiAuto.maybeFetch(this);
             engine.setState(BotState.STARTING, "connecting to Dhan");
             post(tick);
         });
@@ -192,7 +193,11 @@ public final class BotService extends Service implements DhanLink.Host {
                 engine.setAvailableFunds(liveMode && link.funds >= 0 ? link.funds : cfg.capital + engine.day().realizedPnl);
                 link.mirror(engine);
                 if (now - lastWakeRenew > 30 * 60_000L && wake != null) { wake.acquire(WAKE_SPAN); lastWakeRenew = now; }
-                if (now - lastFiiRead > 10_000) { lastFiiRead = now; engine.setFiiBias(settings.fiiBiasToday()); }
+                if (now - lastFiiRead > 10_000) {
+                    lastFiiRead = now;
+                    engine.setFiiBias(settings.fiiBiasToday());
+                    if (!settings.fiiSetToday()) FiiAuto.maybeFetch(this);  // waits 10 min between tries
+                }
                 publish();
                 if (now - lastNotifMillis > 5_000) { lastNotifMillis = now; alerts.updateStatus(statusLine()); }
             } catch (RuntimeException e) {

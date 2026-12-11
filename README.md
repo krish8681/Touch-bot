@@ -10,7 +10,12 @@ It runs fully on the phone. No PC or server is needed.
 It follows the trend. It does not try to predict it. It only buys options (or debit spreads).
 It never sells a naked option.
 
-1. **Before the open** — you tap the FII bias on Home (net long / neutral / short). India VIX decides what to buy.
+1. **Before the open** — the app sets the FII bias by itself from NSE's participant-wise open interest file
+   for the last trading day (`fao_participant_oi_DDMMYYYY.csv`). FII net = index futures long − short.
+   Net long if net is at least +10% of FII's long + short index futures, net short if at most −10%, otherwise neutral.
+   It tries when the app opens, when the bot starts (then every 10 min until it works) and at 09:00.
+   A tap on Net long / Neutral / Net short overrides it for that day. If NSE can't be read, the day is neutral and Home says why.
+   India VIX decides what to buy.
 2. **Hard filters (all must pass)** — entries only 09:30–14:45; the option's bid-ask is at most ₹1 and at most 1% of its price;
    the 5-min ATR is not in the quietest 20% of the last 20 days.
 3. **Regime** — UP: futures above VWAP and 30+ of 50 NIFTY stocks up. DOWN: below VWAP and 20 or fewer up. Otherwise no trade.
@@ -81,7 +86,7 @@ The order, feed and token code is reused from Nifty Regime Bot v2.0.
 
 ## Install
 
-1. Download `NiftyConfluence-v1.1-release.apk` from the GitHub release `nifty-confluence-v1.1`.
+1. Download `NiftyConfluence-v1.2-release.apk` from the GitHub release `nifty-confluence-v1.2`.
 2. Settings: Dhan client ID and access token, max loss per trade, lot size (tick "I checked"). Save.
-3. Home: Start bot → wait for the self-test ticks → set FII bias → Start trading.
+3. Home: Start bot → wait for the self-test ticks → check the FII line (set from NSE; tap to override) → Start trading.
 4. Set the app's battery use to Unrestricted so Android does not stop it.

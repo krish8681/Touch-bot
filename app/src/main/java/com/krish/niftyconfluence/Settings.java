@@ -70,9 +70,39 @@ public final class Settings {
         return today.equals(p.getString("fii_date", "")) ? p.getInt("fii_bias", 0) : 0;
     }
     public boolean fiiSetToday() { return LocalDate.now(MarketClock.IST).toString().equals(p.getString("fii_date", "")); }
+    /** Your tap on Home. Always wins over the automatic value for the rest of today. */
     public void saveFiiBias(int bias) {
-        p.edit().putInt("fii_bias", Integer.signum(bias)).putString("fii_date", LocalDate.now(MarketClock.IST).toString()).apply();
+        synchronized (Settings.class) {
+            p.edit().putInt("fii_bias", Integer.signum(bias)).putString("fii_date", LocalDate.now(MarketClock.IST).toString())
+                    .putString("fii_source", "manual").commit();
+        }
     }
+
+    /** Automatic value from NSE's report. Never replaces a manual tap made today. Returns false if skipped. */
+    public boolean saveFiiAuto(int bias, String note) {
+        synchronized (Settings.class) {
+            if (fiiManualToday()) return false;
+            String today = LocalDate.now(MarketClock.IST).toString();
+            p.edit().putInt("fii_bias", Integer.signum(bias)).putString("fii_date", today)
+                    .putString("fii_source", "auto").putString("fii_note", note).putString("fii_note_date", today).commit();
+            return true;
+        }
+    }
+
+    /** "manual", "auto", or "" when today's bias is not set. */
+    public String fiiSourceToday() { return fiiSetToday() ? p.getString("fii_source", "manual") : ""; }
+    public boolean fiiManualToday() { return "manual".equals(fiiSourceToday()); }
+
+    /** Today's note from the automatic fetch (what it found, or why it failed). */
+    public String fiiNoteToday() {
+        return LocalDate.now(MarketClock.IST).toString().equals(p.getString("fii_note_date", "")) ? p.getString("fii_note", "") : "";
+    }
+    public void saveFiiNote(String note) {
+        p.edit().putString("fii_note", note).putString("fii_note_date", LocalDate.now(MarketClock.IST).toString()).apply();
+    }
+
+    /** Forget today's tap so the automatic value is used again. */
+    public void clearFiiToday() { p.edit().remove("fii_date").remove("fii_source").commit(); }
 
     // ---- instruments
     public String nifty50() { return p.getString("nifty50", ScripIndex.DEFAULT_NIFTY50); }

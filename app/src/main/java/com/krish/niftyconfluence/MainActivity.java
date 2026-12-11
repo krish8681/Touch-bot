@@ -63,7 +63,8 @@ public final class MainActivity extends Activity {
     private ScrollView scroll;
     private int tab;
     private TextView title, homeText, listText;
-    private Button btnBot, btnTrade, btnAck, btnFiiLong, btnFiiFlat, btnFiiShort;
+    private Button btnBot, btnTrade, btnAck, btnFiiLong, btnFiiFlat, btnFiiShort, btnFiiAuto;
+    private TextView fiiInfo;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -123,7 +124,7 @@ public final class MainActivity extends Activity {
         root.requestApplyInsets();
     }
 
-    @Override protected void onResume() { super.onResume(); handler.post(refresher); }
+    @Override protected void onResume() { super.onResume(); handler.post(refresher); FiiAuto.maybeFetch(this); }
     @Override protected void onPause() { super.onPause(); handler.removeCallbacks(refresher); }
 
     private final Runnable refresher = new Runnable() {
@@ -192,7 +193,7 @@ public final class MainActivity extends Activity {
         btnAck = ui.button("I checked my Dhan account — continue", AMBER, v -> BotService.send(this, BotService.ACTION_ACK));
         col.addView(btnAck);
 
-        col.addView(ui.text("FII index futures today (Step 1 bias):", 12, DIM, false));
+        col.addView(ui.text("FII index futures today (Step 1 bias). Set by itself from NSE's report; a tap overrides it for today:", 12, DIM, false));
         LinearLayout fii = ui.row();
         btnFiiLong = ui.button("Net long", GREEN, v -> setFii(1));
         btnFiiFlat = ui.button("Neutral", DIM, v -> setFii(0));
@@ -201,6 +202,11 @@ public final class MainActivity extends Activity {
         fii.addView(btnFiiFlat, Ui.weight());
         fii.addView(btnFiiShort, Ui.weight());
         col.addView(fii);
+        fiiInfo = ui.text("", 12, DIM, false);
+        fiiInfo.setPadding(ui.dp(4), ui.dp(2), ui.dp(4), ui.dp(2));
+        col.addView(fiiInfo);
+        btnFiiAuto = ui.button("Use NSE data again (undo my tap)", BLUE, v -> useNseFii());
+        col.addView(btnFiiAuto);
 
         homeText = ui.text("", 14, TEXT, false);
         homeText.setPadding(ui.dp(4), ui.dp(12), ui.dp(4), ui.dp(24));
@@ -210,8 +216,42 @@ public final class MainActivity extends Activity {
 
     private void setFii(int bias) {
         settings.saveFiiBias(bias);
+        String text = "FII bias set by your tap: " + (bias > 0 ? "net long" : bias < 0 ? "net short" : "neutral");
+        BotHub.log(java.time.ZonedDateTime.now(MarketClock.IST).format(DateTimeFormatter.ofPattern("HH:mm:ss")) + " " + text);
+        new Journal(this).event(java.time.LocalDate.now(MarketClock.IST).toString(), "FII", text);
         if (BotHub.get().state != BotState.OFF) BotService.send(this, BotService.ACTION_FII);
         Toast.makeText(this, "FII bias for today: " + (bias > 0 ? "net long" : bias < 0 ? "net short" : "neutral"), Toast.LENGTH_SHORT).show();
+    }
+
+    private void useNseFii() {
+        settings.clearFiiToday();
+        Toast.makeText(this, "Reading NSE's FII report…", Toast.LENGTH_SHORT).show();
+        FiiAuto.fetchNow(this, () -> handler.post(() -> {
+            if (BotHub.get().state != BotState.OFF) BotService.send(this, BotService.ACTION_FII);
+            String src = settings.fiiSourceToday();
+            Toast.makeText(this, src.equals("auto") ? "FII bias set from NSE" : "Could not read NSE's report — neutral for now",
+                    Toast.LENGTH_LONG).show();
+        }));
+    }
+
+    /** One line under the FII buttons: where today's bias came from. */
+    private void refreshFiiInfo() {
+        String src = settings.fiiSourceToday();
+        int fii = settings.fiiBiasToday();
+        String note = settings.fiiNoteToday();
+        String word = fii > 0 ? "NET LONG" : fii < 0 ? "NET SHORT" : "NEUTRAL";
+        if (src.equals("manual")) {
+            fiiInfo.setText("Today: " + word + " — set by your tap." + (note.isEmpty() ? "" : "\nNSE data: " + note));
+            fiiInfo.setTextColor(TEXT);
+        } else if (src.equals("auto")) {
+            fiiInfo.setText("Today: " + word + " — " + note);
+            fiiInfo.setTextColor(fii > 0 ? GREEN : fii < 0 ? RED : TEXT);
+        } else {
+            fiiInfo.setText("Today: NEUTRAL (not set yet). " + (note.isEmpty() ? "Reading NSE's report…" : note));
+            fiiInfo.setTextColor(AMBER);
+        }
+        btnFiiAuto.setVisibility(src.equals("auto") ? View.GONE : View.VISIBLE);
+        btnFiiAuto.setText(src.equals("manual") ? "Use NSE data again (undo my tap)" : "Try NSE data now");
     }
 
     private void refreshHome(BotHub.Snapshot s) {
@@ -225,6 +265,7 @@ public final class MainActivity extends Activity {
         btnFiiLong.setAlpha(set && fii > 0 ? 1f : 0.4f);
         btnFiiFlat.setAlpha(set && fii == 0 ? 1f : 0.4f);
         btnFiiShort.setAlpha(set && fii < 0 ? 1f : 0.4f);
+        refreshFiiInfo();
 
         long now = System.currentTimeMillis();
         SpannableStringBuilder t = new SpannableStringBuilder();

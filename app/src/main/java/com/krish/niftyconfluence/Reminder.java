@@ -19,7 +19,8 @@ import java.time.ZonedDateTime;
 import java.util.Locale;
 
 /**
- * Morning check at about 09:00 IST on trading days. If a position is saved but the bot is not
+ * Morning check at about 09:00 IST on trading days. Fetches today's FII bias (see {@link FiiAuto}).
+ * If a position is saved but the bot is not
  * running, or the Dhan token is old, it shows an alert so nobody forgets an open trade.
  * Re-schedules itself; also scheduled after a phone restart and whenever the app opens.
  */
@@ -44,6 +45,9 @@ public final class Reminder extends BroadcastReceiver {
         String a = intent == null ? "" : String.valueOf(intent.getAction());
         if (ACTION.equals(a)) check(c);
         schedule(c);
+        // Also set today's FII bias from NSE's report if nobody has yet.
+        PendingResult pr = goAsync();
+        if (!FiiAuto.maybeFetch(c, pr::finish)) pr.finish();
     }
 
     private static void check(Context c) {

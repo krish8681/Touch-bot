@@ -100,7 +100,7 @@ final class StatusBuilder {
         LocalDate today = LocalDate.now(MarketClock.IST);
         if (!MarketClock.tradingDay(today)) s.warnings.add("Market closed today (weekend or NSE holiday)");
         if (MarketClock.holidayListOutdated(today)) s.warnings.add("No NSE holidays known for " + today.getYear() + " — add them in Settings");
-        if (!s.fiiSet) s.warnings.add("FII bias not set today — tap Long / Neutral / Short below (counts as neutral until then)");
+        if (!s.fiiSet) s.warnings.add("FII bias not set yet — reading NSE's report (counts as neutral until then; see the line under the FII buttons)");
         if (s.tokenAgeHours >= 20) s.warnings.add(String.format(Locale.US, "Dhan token is %.0f h old (expires at 24 h)%s",
                 s.tokenAgeHours, s.autoRenew && s.tokenAgeHours < 24 ? " — auto-renew will try" : " — paste a new one"));
         if (link != null && link.tokenExpired) s.warnings.add("Dhan token expired — paste a new one in Settings and tap Save");

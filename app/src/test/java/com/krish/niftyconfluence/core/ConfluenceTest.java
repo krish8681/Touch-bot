@@ -113,9 +113,10 @@ public class ConfluenceTest {
         c.riskPerTrade = 10_000;
         StrategyBuilder.Plan p = new StrategyBuilder(c).build(TradeType.LONG_CALL, 26000, "E", chain(26000));
         Sizer.Result full = new Sizer(c, new Charges()).size(p, 20, 10_000, 1.0, 1e7);
-        // 20 pts × 0.583 × 1.2 ≈ 14 per unit → ≈ ₹910 per lot + charges → 10 lots (cap)
+        // 20 pts × 0.583 × 1.2 ≈ 14 + 0.5 bid-ask per unit → ≈ ₹943 per lot + charges → 9 lots
         assertTrue(full.ok());
-        assertEquals(10, full.lots);
+        assertEquals(9, full.lots);
+        assertTrue(full.lossAtStopRs + full.chargesRs <= 10_000);
         Sizer.Result half = new Sizer(c, new Charges()).size(p, 40, 10_000, 0.5, 1e7);
         assertTrue(half.lots >= 1 && half.lots <= 3);
         Sizer.Result none = new Sizer(c, new Charges()).size(p, 400, 1_000, 1.0, 1e7);

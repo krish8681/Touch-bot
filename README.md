@@ -84,9 +84,23 @@ App: `BotService` · `DhanLink` · `DhanFeed` · `ScripMaster` · `MainActivity`
 
 The order, feed and token code is reused from Nifty Regime Bot v2.0.
 
+## What changed in v1.3 (safety fixes)
+
+1. Futures prices stop while holding → alert, and exits run on the option price (planned loss, breakeven after target 1, 40% stop).
+2. Re-priced orders never sit more than ₹5 beyond the bid/ask; an exit that will not fill says "close it in the Dhan app".
+3. Normal volume uses only days when the current futures contract was the main one (relative volume is off for the first 3 days after the monthly change).
+4. The first 5-min bar of each day ignores the overnight gap, so the morning ATR and stop are not inflated.
+5. Option prices older than 10 s are "old": no entry, no order, no paper fill, and the P&L shows "prices old".
+6. Lot sizing adds the bid-ask paid to the loss per unit.
+7. The Dhan token is renewed from 6 hours old, at every start and while running.
+8. An alert when Android closed or restarted the bot in the background.
+9. Live orders talk to Dhan on their own thread, so stops keep being checked.
+10. RBI policy and Union Budget days: no new entries before 12:30.
+11. Settings are checked in full first and saved all or nothing.
+
 ## Install
 
-1. Download `NiftyConfluence-v1.2-release.apk` from the GitHub release `nifty-confluence-v1.2`.
+1. Download `NiftyConfluence-v1.3-release.apk` from the GitHub release `nifty-confluence-v1.3`.
 2. Settings: Dhan client ID and access token, max loss per trade, lot size (tick "I checked"). Save.
 3. Home: Start bot → wait for the self-test ticks → check the FII line (set from NSE; tap to override) → Start trading.
 4. Set the app's battery use to Unrestricted so Android does not stop it.

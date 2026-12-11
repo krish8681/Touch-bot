@@ -35,6 +35,9 @@ public final class OptionQuote {
     }
 
     public boolean hasBook() { return bid > 0 && ask > 0 && ask >= bid; }
+
+    /** A usable bid/ask that is not older than {@code maxAge} ms. */
+    public boolean fresh(long now, long maxAge) { return hasBook() && updatedMillis > 0 && now - updatedMillis <= maxAge; }
     public double mid() { return hasBook() ? (bid + ask) / 2 : ltp; }
     public double spread() { return hasBook() ? ask - bid : Double.NaN; }
 

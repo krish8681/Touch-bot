@@ -25,6 +25,7 @@ public final class Position {
     public double entryFut, stopFut, riskPts, target1Fut, bestFut;
     public boolean target1Done, timeChecked;
     public double bookedNet;             // ₹ already booked by the half exit (after charges)
+    public double backupLossPerUnit;     // ₹ per unit planned loss at the stop; used when futures prices stop
 
     // runtime, not saved
     public double openPnl;               // ₹ if closed now (longs at bid, shorts at ask), open part only
@@ -48,12 +49,12 @@ public final class Position {
         return b.append("] ").append(expiry).toString();
     }
 
-    /** ₹ P&L of the open part if closed now; NaN if any leg has no usable quote. */
-    public double markToMarket(Map<String, OptionQuote> quotes) {
+    /** ₹ P&L of the open part if closed now; NaN if any leg has no quote newer than {@code maxAge} ms. */
+    public double markToMarket(Map<String, OptionQuote> quotes, long now, long maxAge) {
         double pnl = 0;
         for (Leg l : legs) {
             OptionQuote q = quotes.get(l.securityId);
-            if (q == null) return Double.NaN;
+            if (q == null || q.updatedMillis <= 0 || now - q.updatedMillis > maxAge) return Double.NaN;
             double px = l.buy ? q.bid : q.ask;
             if (px <= 0) return Double.NaN;
             pnl += (l.buy ? px - l.price : l.price - px) * l.ratio * qty;
@@ -84,6 +85,7 @@ public final class Position {
         m.put("target1Done", target1Done);
         m.put("timeChecked", timeChecked);
         m.put("bookedNet", bookedNet);
+        m.put("backupLossPerUnit", backupLossPerUnit);
         return m;
     }
 
@@ -108,6 +110,7 @@ public final class Position {
         p.target1Done = Boolean.TRUE.equals(m.get("target1Done"));
         p.timeChecked = Boolean.TRUE.equals(m.get("timeChecked"));
         p.bookedNet = Json.num(m, "bookedNet", 0);
+        p.backupLossPerUnit = Json.num(m, "backupLossPerUnit", 0);
         return p;
     }
 }

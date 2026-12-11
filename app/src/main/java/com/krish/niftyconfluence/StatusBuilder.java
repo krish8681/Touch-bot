@@ -139,6 +139,6 @@ final class StatusBuilder {
                 + (link.dhanLot > 0 ? " (Dhan: " + link.dhanLot + ")" : ""));
         long renewed = settings.lastRenewMillis();
         s.checks.add(renewed > 0 ? "✓ Token auto-renew worked (" + HM.format(Instant.ofEpochMilli(renewed)) + ")"
-                : settings.autoRenewToken() ? "… Token auto-renew not tried yet (runs at 20 h)" : "– Token auto-renew is off");
+                : settings.autoRenewToken() ? "… Token auto-renew not tried yet (runs from 6 h, at each start)" : "– Token auto-renew is off");
     }
 }

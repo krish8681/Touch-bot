@@ -18,9 +18,14 @@ public final class Indicators {
         return e;
     }
 
+    /**
+     * True range of bar k. The first bar of a day is measured on its own (high − low): the
+     * overnight gap from yesterday's close is not intraday movement and must not widen the ATR.
+     */
     public static double trueRange(List<Candle> c, int k) {
-        Candle x = c.get(k);
-        double pc = c.get(k - 1).close;
+        Candle x = c.get(k), prev = c.get(k - 1);
+        if (!MarketClock.date(x.startMillis).equals(MarketClock.date(prev.startMillis))) return x.high - x.low;
+        double pc = prev.close;
         return Math.max(x.high - x.low, Math.max(Math.abs(x.high - pc), Math.abs(x.low - pc)));
     }
 

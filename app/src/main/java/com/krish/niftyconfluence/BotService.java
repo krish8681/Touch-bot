@@ -11,6 +11,7 @@ import android.os.HandlerThread;
 import android.os.IBinder;
 import android.os.PowerManager;
 
+import com.krish.niftyconfluence.core.AsyncBroker;
 import com.krish.niftyconfluence.core.BotState;
 import com.krish.niftyconfluence.core.Broker;
 import com.krish.niftyconfluence.core.Charges;
@@ -22,6 +23,7 @@ import com.krish.niftyconfluence.core.MarketClock;
 import com.krish.niftyconfluence.core.PaperBroker;
 import com.krish.niftyconfluence.core.Signals;
 import com.krish.niftyconfluence.core.Position;
+import com.krish.niftyconfluence.core.RestartNote;
 import com.krish.niftyconfluence.core.TradeRecord;
 
 import java.time.Instant;
@@ -29,6 +31,8 @@ import java.time.LocalDate;
 import java.time.LocalTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Locale;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 import okhttp3.OkHttpClient;
 
@@ -63,6 +67,7 @@ public final class BotService extends Service implements DhanLink.Host {
     private Engine engine;
     private DhanLink link;
     private boolean liveMode;
+    private ExecutorService orderWorker;   // live orders talk to Dhan here, never on the engine thread
 
     private volatile boolean running;
     private long startedMillis, lastNotifMillis, lastWakeRenew, lastEngineErrorAlert, lastFiiRead;
@@ -78,7 +83,8 @@ public final class BotService extends Service implements DhanLink.Host {
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         String a = intent == null ? ACTION_START : String.valueOf(intent.getAction());
         if (ACTION_START.equals(a)) {
-            if (!running) begin();
+            // A null intent means Android restarted the service by itself after killing it.
+            if (!running) begin(intent == null);
             return START_STICKY;
         }
         if (ACTION_FII.equals(a)) {
@@ -107,11 +113,14 @@ public final class BotService extends Service implements DhanLink.Host {
 
     // ------------------------------------------------------------------ lifecycle
 
-    private void begin() {
+    private void begin(boolean autoRestart) {
         running = true;
         isRunning = true;
         startedMillis = System.currentTimeMillis();
         settings = new Settings(this);
+        boolean endedCleanly = !settings.serviceAlive();
+        String stateBefore = settings.lastState();
+        settings.setServiceAlive(true);
         journal = new Journal(this);
         cfg = settings.config();
         MarketClock.setExtraHolidays(settings.extraHolidayList());
@@ -136,12 +145,15 @@ public final class BotService extends Service implements DhanLink.Host {
         engineThread.start();
         eh = new Handler(engineThread.getLooper());
 
+        if (liveMode) orderWorker = Executors.newSingleThreadExecutor();
         post(() -> {
-            Broker broker = liveMode ? link.liveBroker()
+            Broker broker = liveMode ? new AsyncBroker(link.liveBroker(), orderWorker, System::currentTimeMillis)
                     : new PaperBroker(id -> engine.quote(id), cfg.paperSlippage, cfg.depthMaxAgeMillis, System::currentTimeMillis);
             engine = new Engine(cfg, new Charges(), broker, listener);
             restoreDayStats();
             restorePosition();
+            String note = RestartNote.message(autoRestart, endedCleanly, stateBefore, engine.position() != null);
+            if (note != null) listener.onAlert(note);
             engine.onTimer(System.currentTimeMillis());
             engine.setAvailableFunds(cfg.capital + engine.day().realizedPnl);
             engine.setFiiBias(settings.fiiBiasToday());
@@ -155,6 +167,8 @@ public final class BotService extends Service implements DhanLink.Host {
     private void end() {
         running = false;
         isRunning = false;
+        if (settings != null) settings.setServiceAlive(false);
+        if (orderWorker != null) orderWorker.shutdown();
         Reminder.schedule(this);
         if (link != null) link.stop();
         if (eh != null) {
@@ -230,7 +244,10 @@ public final class BotService extends Service implements DhanLink.Host {
 
         @Override public void onMinuteRow(String date, String csvLine) { journal.minute(date, Engine.CSV_HEADER, csvLine); }
 
-        @Override public void onStateChanged(BotState s, String why) { publish(); }
+        @Override public void onStateChanged(BotState s, String why) {
+            if (s != BotState.OFF) settings.saveLastState(s.name());
+            publish();
+        }
         @Override public void onPositionChanged(Position p) { publish(); }
         @Override public void onPositionSaved(String json) { settings.savePosition(json); }
         @Override public void onTradeClosed(TradeRecord t) { journal.trade(t); }

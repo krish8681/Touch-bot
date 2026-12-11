@@ -28,6 +28,7 @@ public final class Config {
     public int squareOff = 15 * 60 + 10;      // hard exit
     public boolean allowExpiryDay = true;     // trade the expiring contract on its expiry day…
     public int expiryDayCutoff = 13 * 60;     // …only before 13:00; after that use next week's
+    public int eventNoEntryUntil = 12 * 60 + 30; // RBI policy / Union Budget day: no new entries before 12:30
 
     // ---- Step 2 hard filters
     public double maxSpreadRs = 1.0;          // bought option: bid-ask ≤ ₹1 …
@@ -46,6 +47,7 @@ public final class Config {
 
     // ---- Step 5 score
     public double relVolHigh = 1.5;
+    public int minRelVolDays = 3;             // days of the current futures contract as main contract needed for relative volume
     public double obiStrong = 1.3;            // buy qty ÷ sell qty (or the reverse for puts)
     public double pcrMinChange = 0.02;        // PCR change over 15 min counted as rising / falling
     public double breadthStrongUpPct = 0.70;  // ≥ 35 of 50
@@ -71,10 +73,14 @@ public final class Config {
     public int timeStopMinutes = 10;          // not +0.5R after 10 minutes → exit
     public double timeStopR = 0.5;
     public double premiumStopPct = 0.40;      // safety: option lost 40% of its price → exit
+    public long futStaleMillis = 15_000;      // futures price older than this while holding → stops on option prices
 
     // ---- paper fills
     public double paperSlippage = 0.5;        // ₹ per unit per leg
     public double limitBuffer = 1.0;          // ₹ added to ask (buy) / taken from bid (sell)
+    public double maxLimitPadRs = 5.0;        // re-priced orders never sit more than this beyond the bid / ask
+    public int exitTriesBeforeManual = 6;     // exit still not filled after this many tries → "close it in Dhan" alert
+    public long quoteMaxAgeMillis = 10_000;   // option price older than this is old: no entry, no order, no paper fill
     public long depthMaxAgeMillis = 10_000;
     public double entryMaxSpotMove = 25;      // NIFTY moving more than this while legging in → undo
     public double wideGapPct = 0.05;

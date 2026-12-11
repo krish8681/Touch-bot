@@ -13,7 +13,8 @@ import java.util.Map;
  * The same depth snapshot is never used twice by one order.
  *
  * Without depth it falls back to: buy fills fully at ask + slippage if ask ≤ limit;
- * sell fills fully at bid − slippage if bid ≥ limit.
+ * sell fills fully at bid − slippage if bid ≥ limit — only when that bid/ask is fresh
+ * (not older than the depth age limit). An old price never fills a paper order.
  */
 public final class PaperBroker implements Broker {
     public interface QuoteSource { OptionQuote quote(String securityId); }
@@ -109,6 +110,7 @@ public final class PaperBroker implements Broker {
             return pending(w, r.buy ? "not enough quantity at or below limit" : "not enough quantity at or above limit");
         }
 
+        if (q.updatedMillis <= 0 || now - q.updatedMillis > depthMaxAge) return pending(w, "waiting for a fresh price");
         if (r.buy) {
             if (q.ask > r.limitPrice) return pending(w, "ask above limit");
             w.value += need * Math.min(r.limitPrice, q.ask + slippage);

@@ -143,6 +143,20 @@ public final class Settings {
     public boolean lotSizeConfirmed() { return p.getBoolean("lot_size_confirmed", false); }
 
     public void put(String key, double v) { p.edit().putFloat(key, (float) v).apply(); }
+
+    /** Save several numbers in one go (all or nothing). */
+    public void putAll(java.util.Map<String, Double> values) {
+        SharedPreferences.Editor e = p.edit();
+        for (java.util.Map.Entry<String, Double> x : values.entrySet()) e.putFloat(x.getKey(), x.getValue().floatValue());
+        e.commit();
+    }
+
+    // ---- restart detection
+    /** True while the bot service runs; still true at the next start if Android killed it. */
+    public boolean serviceAlive() { return p.getBoolean("service_alive", false); }
+    public void setServiceAlive(boolean v) { p.edit().putBoolean("service_alive", v).commit(); }
+    public String lastState() { return p.getString("last_state", ""); }
+    public void saveLastState(String s) { p.edit().putString("last_state", s).apply(); }
     public void putBool(String key, boolean v) { p.edit().putBoolean(key, v).apply(); }
     public double d(String key, double def) { return p.contains(key) ? p.getFloat(key, (float) def) : def; }
 

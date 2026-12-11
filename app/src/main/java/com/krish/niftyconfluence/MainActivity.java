@@ -304,7 +304,7 @@ public final class MainActivity extends Activity {
         if (!s.instruments.isEmpty()) add(t, "Instruments: " + s.instruments + "\n", DIM);
         if (s.dhanFunds >= 0) add(t, "Dhan funds ₹" + BotService.money(s.dhanFunds) + "\n", DIM);
         if (s.state != BotState.OFF && s.tokenAgeHours >= 0) add(t, String.format(Locale.US, "Token age %.1f h%s\n", s.tokenAgeHours,
-                s.autoRenew ? " (auto-renews after 20 h)" : " (expires at 24 h)"), s.tokenAgeHours >= 20 ? AMBER : DIM);
+                s.autoRenew ? " (auto-renews from 6 h)" : " (expires at 24 h)"), s.tokenAgeHours >= 20 ? AMBER : DIM);
     }
 
     /** The 12 indicators, two per group, as last read at a 1-minute bar close. */

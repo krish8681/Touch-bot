@@ -21,6 +21,7 @@ public final class StrategyBuilder {
         public double netDelta;            // |Δ bought| − |Δ sold|, per unit
         public double debit;               // premium paid per unit
         public double boughtPrice;         // ask of the bought option
+        public double spreadCost;          // Σ bid-ask of the legs per unit: lost by buying at ask and selling at bid
         public final List<String> notes = new ArrayList<>();
         public String rejected;            // non-null = do not trade, with the reason
 
@@ -37,7 +38,13 @@ public final class StrategyBuilder {
 
     public StrategyBuilder(Config cfg) { this.cfg = cfg; }
 
-    public Plan build(TradeType type, double spot, String expiry, Collection<OptionQuote> chain) {
+    /** Same as the 5-argument build, without the price age check (tests). */
+    Plan build(TradeType type, double spot, String expiry, Collection<OptionQuote> chain) {
+        return build(type, spot, expiry, chain, Long.MIN_VALUE);
+    }
+
+    /** @param now current time; quotes older than {@link Config#quoteMaxAgeMillis} are not traded. MIN_VALUE = no check. */
+    public Plan build(TradeType type, double spot, String expiry, Collection<OptionQuote> chain, long now) {
         Plan p = new Plan();
         p.type = type;
         p.expiry = expiry;
@@ -52,10 +59,13 @@ public final class StrategyBuilder {
 
         OptionQuote buy = pickByDelta(side, atm, itm);
         if (buy == null) return reject(p, "ATM strike " + Ui0(atm) + " not in the option chain");
+        if (old(buy, now)) return reject(p, "price of " + buy.label() + " is old (no update for "
+                + ageSec(buy, now) + " s)");
         String why = spreadProblem(buy, cfg.maxSpreadRs, cfg.maxSpreadPct);
         if (why != null) return reject(p, "bought option " + buy.label() + ": " + why);
         p.legs.add(Leg.of(buy, true, 1, buy.ask));
         p.boughtPrice = buy.ask;
+        p.spreadCost = buy.ask - buy.bid;
         double dBuy = Math.abs(buy.delta) > 0 ? Math.abs(buy.delta) : 0.5;
         double dSell = 0;
 
@@ -64,9 +74,11 @@ public final class StrategyBuilder {
             OptionQuote sell = at(side, sellStrike);
             if (sell == null) return reject(p, "strike " + Ui0(sellStrike) + " not in the option chain");
             if (!sell.hasBook()) return reject(p, "no live bid/ask for " + sell.label());
+            if (old(sell, now)) return reject(p, "price of " + sell.label() + " is old (no update for " + ageSec(sell, now) + " s)");
             if (sell.spread() > cfg.maxSoldSpreadRs && sell.spread() > 0.02 * sell.mid())
                 return reject(p, String.format(Locale.US, "sold option %s bid-ask too wide (%.2f)", sell.label(), sell.spread()));
             p.legs.add(Leg.of(sell, false, 1, sell.bid));
+            p.spreadCost += sell.ask - sell.bid;
             dSell = Math.abs(sell.delta) > 0 ? Math.abs(sell.delta) : 0.3;
         }
         if (Math.abs(buy.delta) <= 0) p.notes.add("no delta from Dhan — sizing assumes 0.5");
@@ -104,6 +116,12 @@ public final class StrategyBuilder {
     }
 
     private static Plan reject(Plan p, String why) { p.rejected = why; return p; }
+
+    private boolean old(OptionQuote q, long now) {
+        return now != Long.MIN_VALUE && !q.fresh(now, cfg.quoteMaxAgeMillis);
+    }
+
+    private static long ageSec(OptionQuote q, long now) { return q.updatedMillis <= 0 ? -1 : (now - q.updatedMillis) / 1000; }
 
     private static String Ui0(double v) { return String.format(Locale.US, "%.0f", v); }
 }

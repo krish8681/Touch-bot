@@ -4,7 +4,8 @@ import java.util.Locale;
 
 /**
  * Step 8: lots = max loss per trade ÷ (stop points × option delta × lot size), with a safety
- * margin and charges. The loss per unit can never be more than the premium paid.
+ * margin, the bid-ask paid (buy at ask, sell back at bid) and charges. The loss per unit can
+ * never be more than the premium paid.
  * Half size at a score of 5. Also capped by max lots, the NSE freeze limit and money.
  */
 public final class Sizer {
@@ -34,7 +35,7 @@ public final class Sizer {
     public Result size(StrategyBuilder.Plan p, double stopPts, double riskBudget, double factor, double availableFunds) {
         Result r = new Result();
         if (stopPts <= 0) { r.why = "stop distance is zero"; return r; }
-        double perUnit = Math.min(stopPts * p.netDelta * cfg.sizingSafety, p.debit);
+        double perUnit = Math.min(stopPts * p.netDelta * cfg.sizingSafety + Math.max(0, p.spreadCost), p.debit);
         double perLot = perUnit * cfg.lotSize + chargesFor(p, cfg.lotSize);
         if (perLot <= 0) { r.why = "loss per lot is zero"; return r; }
         int full = (int) Math.floor(riskBudget / perLot);

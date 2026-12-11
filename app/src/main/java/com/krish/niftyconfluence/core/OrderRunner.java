@@ -12,7 +12,10 @@ import java.util.Map;
  * ENTRY: buys first, then sells. If a leg is rejected, never fills, has no price, or NIFTY
  * jumps more than {@link Config#entryMaxSpotMove} while legging in, the entry stops and an
  * UNWIND job closes whatever already filled. EXIT: buys back short legs first and never gives
- * up (retries every 5 s; ERROR state after 3 rejections). LIMIT orders only.
+ * up (retries every 5 s; ERROR state after 3 rejections). LIMIT orders only, priced from a fresh
+ * bid/ask; each re-price moves the limit ₹1 further, but never more than
+ * {@link Config#maxLimitPadRs} beyond the bid/ask. An exit that still does not fill, or has no
+ * fresh price, raises a "close it yourself in the Dhan app" alert.
  */
 final class OrderRunner {
 
@@ -38,9 +41,9 @@ final class OrderRunner {
         double doneValue;       // Σ price × qty of earlier fills
         Broker.OrderRequest req;
         Broker.OrderUpdate last;
-        long sentMillis, firstMillis, retryAfter;
+        long sentMillis, firstMillis, retryAfter, noPriceSince;
         int rejects, attempts;
-        boolean outcomeUnknown, cancelRequested;
+        boolean outcomeUnknown, cancelRequested, noPriceAlerted;
 
         LegOrder(Leg leg, boolean buy, int qty) { this.leg = leg; this.buy = buy; this.targetQty = qty; }
 
@@ -134,8 +137,10 @@ final class OrderRunner {
                 }
                 if (!submit(o, now)) {
                     if (j.kind == Kind.ENTRY && now - j.startMillis > 30_000) abortEntry("no usable price for " + o.leg.label());
+                    else if (j.kind != Kind.ENTRY) noPrice(o, now);
                     return;
                 }
+                o.noPriceSince = 0;
                 if (o.last != null && o.last.isFinal()) handle(j, o, o.last, now);
                 else return;
             } else {
@@ -149,10 +154,10 @@ final class OrderRunner {
     /** Send (or re-send) the remaining quantity of a leg. False if there is no price yet. */
     private boolean submit(LegOrder o, long now) {
         OptionQuote q = quotes.get(o.leg.securityId);
-        if (q == null || !q.hasBook()) return false;
+        if (q == null || !q.fresh(now, cfg.quoteMaxAgeMillis)) return false;
         int remaining = o.targetQty - o.doneQty;
         if (remaining <= 0) return true;
-        double pad = cfg.limitBuffer * (1 + o.attempts);
+        double pad = limitPad(cfg, o.attempts);
         double limit = Math.max(0.05, PaperBroker.round(o.buy ? q.ask + pad : q.bid - pad));
         o.req = new Broker.OrderRequest(newCorrelationId(job.kind == Kind.ENTRY ? "E" : "X"), o.leg.securityId,
                 q.label(), o.buy, remaining, limit);
@@ -211,6 +216,10 @@ final class OrderRunner {
                 if (o.doneQty >= o.targetQty) { legFilled(j, o); return; }
                 int maxTries = j.kind == Kind.ENTRY ? 3 : 1_000_000;
                 if (o.attempts >= maxTries) { legFailed(j, o, "not filled after " + o.attempts + " tries"); return; }
+                if (j.kind != Kind.ENTRY && (o.attempts == cfg.exitTriesBeforeManual
+                        || (o.attempts > cfg.exitTriesBeforeManual && o.attempts % 10 == 0)))
+                    host.alert("Exit of " + o.leg.label() + " has not filled after " + o.attempts
+                            + " tries. The bot keeps trying, but close it yourself in the Dhan app now.");
                 o.req = null;   // re-price on the next step
                 return;
             default:
@@ -254,6 +263,22 @@ final class OrderRunner {
         if (o.rejects >= 3 && host.state() != BotState.ERROR) {
             host.pause("exit trouble");
             host.setState(BotState.ERROR, "exit order trouble on " + o.leg.label());
+            host.alert("Exit of " + o.leg.label() + " was refused " + o.rejects + " times. Close it yourself in the Dhan app now.");
+        }
+    }
+
+    /** ₹ beyond the bid/ask for a limit price: limitBuffer × (try + 1), capped at maxLimitPadRs. */
+    static double limitPad(Config cfg, int attempts) {
+        return Math.min(cfg.limitBuffer * (1 + attempts), Math.max(cfg.limitBuffer, cfg.maxLimitPadRs));
+    }
+
+    /** An exit leg cannot be placed because its option price is missing or old. Alert once after 20 s. */
+    private void noPrice(LegOrder o, long now) {
+        if (o.noPriceSince == 0) { o.noPriceSince = now; return; }
+        if (!o.noPriceAlerted && now - o.noPriceSince >= 20_000) {
+            o.noPriceAlerted = true;
+            host.alert("Cannot place the exit for " + o.leg.label() + ": no fresh option price for "
+                    + (now - o.noPriceSince) / 1000 + " s. Close it yourself in the Dhan app if prices do not come back.");
         }
     }
 

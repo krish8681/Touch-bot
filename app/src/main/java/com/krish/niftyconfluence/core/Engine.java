@@ -18,11 +18,13 @@ import java.util.Set;
  * regime, looks for Setup A (VWAP pullback) or Setup B (breakout), scores the trade 0–10 and,
  * at 5 or more, buys an option or a debit spread sized to the max loss. Every second it manages
  * the open trade on the futures price: stop, half at 1.5R, trail, time stop, hard exit.
+ * If futures prices stop coming while a trade is open, it alerts and manages the trade on the
+ * option price instead (planned loss, 40% premium stop) until they come back.
  */
 public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
 
     public enum ExitReason { STOP, BREAKEVEN_STOP, TARGET1_HALF, TRAIL, VWAP_CROSS, FLOW_TURN, OI_FLIP,
-        TIME_STOP, END_OF_DAY, PREMIUM_STOP, EMERGENCY, UNWIND }
+        TIME_STOP, END_OF_DAY, PREMIUM_STOP, PRICE_STOP, EMERGENCY, UNWIND }
 
     public interface Listener {
         void onLog(String level, String message);
@@ -63,7 +65,8 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
     private String tradeExpiry = "", futId = "";
     private double spot, vix = Double.NaN, vixPrevClose = Double.NaN, availableFunds, lastAtr = Double.NaN;
     private int fii;
-    private long lastSpotMillis, nowMillis, lastStaleWarn;
+    private long lastSpotMillis, nowMillis, lastStaleWarn, futStaleSince;
+    private boolean blindAlerted;
     private boolean emergencyRequested;
     private final Set<String> acknowledgedIds = new HashSet<>();
     private final Set<String> lastStrangerIds = new HashSet<>();
@@ -189,6 +192,10 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
         flow.seed(fiveMin, oneMinToday, now);
         log("INFO", String.format(Locale.US, "Futures history: %d five-min bars, %d one-min bars today. ATR %.1f",
                 fiveMin.size(), oneMinToday.size(), flow.atr()));
+        int d = flow.relVolDays();
+        if (d >= cfg.minRelVolDays) log("INFO", "Normal volume uses " + d + " days when this futures contract was the main one");
+        else log("WARN", "Only " + d + " day(s) since this futures contract became the main one — the relative volume check"
+                + " is off until there are " + cfg.minRelVolDays);
     }
 
     public void onFutTick(double ltp, double atp, long volume, long totBuy, long totSell, double oi,
@@ -337,7 +344,7 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
         r.regime = Signals.regime(r, cfg);
         boolean bull = r.regime != Signals.Regime.DOWN;
         OptionQuote atmQ = atm(bull);
-        if (atmQ != null && atmQ.hasBook()) { r.optSpread = atmQ.spread(); r.optPremium = atmQ.mid(); }
+        if (atmQ != null && atmQ.fresh(nowMillis, cfg.quoteMaxAgeMillis)) { r.optSpread = atmQ.spread(); r.optPremium = atmQ.mid(); }
         triggers(r, b);
         r.ce = Signals.score(r, true, cfg);
         r.pe = Signals.score(r, false, cfg);
@@ -388,7 +395,7 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
         if (tradeExpiry.isEmpty()) return "no entry: no expiry chosen";
 
         TradeType type = TradeType.of(bull, r.spreadMode);
-        StrategyBuilder.Plan plan = builder.build(type, spot, tradeExpiry, quotes.values());
+        StrategyBuilder.Plan plan = builder.build(type, spot, tradeExpiry, quotes.values(), nowMillis);
         if (!plan.ok()) return "no entry: " + type.title + " — " + plan.rejected;
 
         double stopPts = stopDistance(r, bull, r.trigA);
@@ -425,6 +432,8 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
         if (!MarketClock.tradingDay(MarketClock.date(now))) return "market closed today";
         int m = MarketClock.minuteOfDay(now);
         if (m < cfg.entryStart || m >= cfg.entryEnd) return "outside entry hours " + hhmm(cfg.entryStart) + "–" + hhmm(cfg.entryEnd);
+        if (MarketClock.eventDay(MarketClock.date(now)) && m < cfg.eventNoEntryUntil)
+            return "RBI policy / Budget day — no new entries before " + hhmm(cfg.eventNoEntryUntil);
         if (day.entries >= cfg.maxTradesPerDay) return "max " + cfg.maxTradesPerDay + " trades today reached";
         if (day.consecutiveLosses >= cfg.maxConsecutiveLosses) return day.consecutiveLosses + " losses in a row — done for today";
         if (day.realizedPnl <= -cfg.dailyLossLimit) return "daily loss limit reached";
@@ -445,7 +454,7 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
     /** Every second: stop, half at 1.5R, trail, premium safety, time stop, hard exit. */
     private void manageTick(long now) {
         Position p = position;
-        double mtm = p.markToMarket(quotes);
+        double mtm = p.markToMarket(quotes, now, cfg.quoteMaxAgeMillis);
         if (!Double.isNaN(mtm)) { p.openPnl = mtm; p.lastMarkMillis = now; p.stale = false; }
         else if (now - p.lastMarkMillis > 30_000) {
             p.stale = true;
@@ -455,18 +464,25 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
         if (!MarketClock.date(p.entryMillis).equals(MarketClock.date(now))) { startExit(ExitReason.END_OF_DAY, p.qty, false); return; }
         if (MarketClock.minuteOfDay(now) >= cfg.squareOff) { startExit(ExitReason.END_OF_DAY, p.qty, false); return; }
         double fut = flow.ltp();
-        if (fut <= 0 || now - flow.lastTickMillis() > 15_000) return;
+        boolean futFresh = fut > 0 && now - flow.lastTickMillis() <= cfg.futStaleMillis;
         boolean bull = p.bull();
-        p.bestFut = bull ? Math.max(p.bestFut, fut) : Math.min(p.bestFut, fut);
-
-        if (bull ? fut <= p.stopFut : fut >= p.stopFut) {
-            startExit(p.target1Done ? ExitReason.BREAKEVEN_STOP : ExitReason.STOP, p.qty, false);
-            return;
+        if (futFresh) {
+            if (futStaleSince > 0) {
+                log("INFO", "Futures prices are back after " + (now - futStaleSince) / 1000 + " s — normal stops again");
+                futStaleSince = 0;
+            }
+            p.bestFut = bull ? Math.max(p.bestFut, fut) : Math.min(p.bestFut, fut);
+            if (bull ? fut <= p.stopFut : fut >= p.stopFut) {
+                startExit(p.target1Done ? ExitReason.BREAKEVEN_STOP : ExitReason.STOP, p.qty, false);
+                return;
+            }
         }
+        // The premium stop works on option prices, so it runs even when futures prices stop.
         if (!Double.isNaN(mtm) && p.netPremium < 0 && mtm <= -cfg.premiumStopPct * -p.netPremium * p.qty) {
             startExit(ExitReason.PREMIUM_STOP, p.qty, false);
             return;
         }
+        if (!futFresh) { manageWithoutFutures(p, mtm, now); return; }
         if (!p.target1Done && (bull ? fut >= p.target1Fut : fut <= p.target1Fut)) {
             int lots = p.qty / Math.max(1, cfg.lotSize);
             if (lots >= 2) {
@@ -490,6 +506,34 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
                 log("INFO", String.format(Locale.US, "Time stop: %.2fR after %d minutes (needs %.1fR)", p.rNow(fut), cfg.timeStopMinutes, cfg.timeStopR));
                 startExit(ExitReason.TIME_STOP, p.qty, false);
             }
+        }
+    }
+
+    /**
+     * Futures prices stopped coming while holding: the futures stop cannot be checked. Alert once
+     * and exit on the option price — at the planned loss (before target 1) or at breakeven (after
+     * it). If option prices are missing too for a minute, alert that the bot is blind.
+     */
+    private void manageWithoutFutures(Position p, double mtm, long now) {
+        if (futStaleSince == 0) {
+            futStaleSince = now;
+            blindAlerted = false;
+            out.onAlert("Futures prices stopped coming while holding " + p.type.title
+                    + ". Until they come back, the bot exits on the option price: at the planned loss"
+                    + (p.backupLossPerUnit > 0 ? String.format(Locale.US, " (about ₹%,.0f)", p.backupLossPerUnit * p.qty) : "")
+                    + " or the 40% option stop.");
+        }
+        if (!Double.isNaN(mtm)) {
+            boolean hit = p.target1Done ? mtm <= 0 : p.backupLossPerUnit > 0 && mtm <= -p.backupLossPerUnit * p.qty;
+            if (hit) {
+                log("INFO", String.format(Locale.US, "Futures prices old for %d s; open P&L ₹%,.0f reached the %s",
+                        (now - futStaleSince) / 1000, mtm, p.target1Done ? "breakeven stop" : "planned loss"));
+                startExit(ExitReason.PRICE_STOP, p.qty, false);
+            }
+        } else if (!blindAlerted && now - futStaleSince >= 60_000 && now - p.lastMarkMillis >= 60_000) {
+            blindAlerted = true;
+            out.onAlert("No futures or option prices for a minute while holding " + p.type.title
+                    + ". The bot cannot see the market. Check Dhan and close it yourself if needed.");
         }
     }
 
@@ -541,6 +585,7 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
         p.stopFut = fut - p.dir() * pendStopPts;
         p.target1Fut = fut + p.dir() * cfg.target1R * pendStopPts;
         p.bestFut = fut;
+        if (j.size != null && j.size.qty > 0) p.backupLossPerUnit = j.size.lossAtStopRs / j.size.qty;
         position = p;
         entryContext = pendContext;
         entryScoreText = pendScoreText;
@@ -575,6 +620,7 @@ public final class Engine implements FlowTracker.Sink, OrderRunner.Host {
         Ledger.record(day, t.net, p.bookedNet, nowMillis);
         position = null;
         emergencyRequested = false;
+        futStaleSince = 0;
         out.onTradeClosed(t);
         out.onStatsChanged(day);
         out.onPositionChanged(null);

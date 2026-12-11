@@ -12,6 +12,7 @@ import com.krish.niftyconfluence.core.MarketClock;
 import com.krish.niftyconfluence.core.OptionQuote;
 import com.krish.niftyconfluence.core.Position;
 import com.krish.niftyconfluence.core.ScripIndex;
+import com.krish.niftyconfluence.core.TokenRules;
 
 import java.io.IOException;
 import java.time.LocalDate;
@@ -176,6 +177,7 @@ final class DhanLink {
         }
         startFeed(id, token);
         host.onEngine(e -> { if (e.state() == BotState.STARTING) e.setState(BotState.READY, "connected; tap Start trading"); });
+        maybeRenewToken(System.currentTimeMillis());   // each start (and each new day): renew if 6 h or older
         loop(gen);
     }
 
@@ -397,27 +399,34 @@ final class DhanLink {
     }
 
     /**
-     * Dhan tokens last 24 hours. Between 20 and 24 hours old the bot swaps it for a fresh one
-     * (Dhan's RenewToken; works for tokens made on Dhan Web) when no order is working.
+     * Dhan tokens last 24 hours. From 6 hours old (see {@link TokenRules}) the bot swaps it for
+     * a fresh one (Dhan's RenewToken; works for tokens made on Dhan Web) when no order is
+     * working — at each start-up and while it runs. So opening the bot once a day keeps the
+     * token alive; it no longer has to be running overnight.
      */
     private void maybeRenewToken(long now) {
         long made = settings.tokenMadeMillis();
         if (made == 0) return;
         double ageH = (now - made) / 3_600_000.0;
-        if (ageH < 20) return;
-        if (ageH < 24 && settings.autoRenewToken() && job.isEmpty() && now - renewFailed > 30 * 60_000L) {
+        TokenRules.Action act = TokenRules.decide(ageH, settings.autoRenewToken(), !job.isEmpty(),
+                renewFailed == 0 ? Long.MAX_VALUE : now - renewFailed);
+        if (act == TokenRules.Action.NONE) return;
+        if (act == TokenRules.Action.RENEW) {
             DhanApi.Renewed r;
+            String hoursLeft = String.format(Locale.US, "%.0f", Math.max(0, 24 - ageH));
             try {
                 r = api.renewToken();
             } catch (IOException e) {
                 renewFailed = now;
-                host.alert("Could not renew the Dhan token (" + e.getMessage() + "). Paste a new token in Settings within "
-                        + String.format(Locale.US, "%.0f", Math.max(0, 24 - ageH)) + " hours.");
+                String msg = "Could not renew the Dhan token (" + e.getMessage() + "). It expires in about " + hoursLeft
+                        + " hours. The bot tries again in 30 minutes; paste a new token in Settings if it keeps failing.";
+                if (ageH >= TokenRules.WARN_AFTER_HOURS) host.alert(msg); else host.warn(msg);
                 return;
             }
             if (r.accessToken.length() < 20) {
                 renewFailed = now;
-                host.alert("Dhan's token renewal answered without a token. Paste a new token in Settings now.");
+                String msg = "Dhan's token renewal answered without a token. It expires in about " + hoursLeft + " hours.";
+                if (ageH >= TokenRules.WARN_AFTER_HOURS) host.alert(msg + " Paste a new token in Settings."); else host.warn(msg);
                 return;
             }
             settings.saveToken(r.accessToken, now);

@@ -109,8 +109,11 @@ final class Sim implements Engine.Listener {
     }
 
     void idle(int seconds) {
-        for (int i = 0; i < seconds; i++) { now += 1000; engine.onTimer(now); }
+        for (int i = 0; i < seconds; i++) { now += 1000; if (optionsLive) reprice(0); engine.onTimer(now); }
     }
+
+    /** Like the live feed: option prices keep ticking every second during idle(). */
+    boolean optionsLive = true;
 
     Signals.Reading lastReading() { return readings.isEmpty() ? null : readings.get(readings.size() - 1); }
 

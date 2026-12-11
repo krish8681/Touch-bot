@@ -57,6 +57,7 @@ public final class FlowTracker {
     // ---- history
     private final List<Candle> histFive = new ArrayList<>();         // before today, oldest first
     private final double[] slotAvgVol = new double[SLOTS];
+    private int relVolDays;                                          // history days used for normal volume
     private final List<Double> atrHistory = new ArrayList<>();       // rolling ATR values, last 20 days
 
     public FlowTracker(Config cfg, Sink sink) {
@@ -175,10 +176,13 @@ public final class FlowTracker {
             if (days.isEmpty() || !days.get(days.size() - 1).equals(d)) days.add(d);
         }
         List<String> keep = days.subList(Math.max(0, days.size() - 20), days.size());
+        List<String> volDays = mainContractDays(histFive, keep);
+        relVolDays = volDays.size();
         double[] sum = new double[SLOTS];
         int[] n = new int[SLOTS];
         for (Candle c : histFive) {
-            if (!keep.contains(MarketClock.date(c.startMillis).toString())) continue;
+            if (relVolDays < cfg.minRelVolDays) break;
+            if (!volDays.contains(MarketClock.date(c.startMillis).toString())) continue;
             int s = slot(c.startMillis);
             if (s < 0 || s >= SLOTS || c.volume <= 0) continue;
             sum[s] += c.volume;
@@ -198,6 +202,32 @@ public final class FlowTracker {
             }
         }
     }
+
+    /**
+     * The futures history is for the current contract only. Before the last monthly expiry this
+     * contract was the next-month one and traded far less, so those days would make "normal
+     * volume" too low and relative volume too high. Keep only the latest run of days where the
+     * day's volume is at least half of the recent level (this contract as the main one).
+     */
+    static List<String> mainContractDays(List<Candle> hist, List<String> days) {
+        Map<String, Double> total = new LinkedHashMap<>();
+        for (Candle c : hist) {
+            String d = MarketClock.date(c.startMillis).toString();
+            if (days.contains(d)) total.put(d, total.getOrDefault(d, 0.0) + Math.max(0, c.volume));
+        }
+        List<String> ordered = new ArrayList<>(total.keySet());
+        Collections.sort(ordered);
+        if (ordered.isEmpty()) return ordered;
+        double ref = 0;
+        for (int i = Math.max(0, ordered.size() - 3); i < ordered.size(); i++) ref = Math.max(ref, total.get(ordered.get(i)));
+        if (ref <= 0) return new ArrayList<>();
+        int start = ordered.size();
+        while (start > 0 && total.get(ordered.get(start - 1)) >= 0.5 * ref) start--;
+        return new ArrayList<>(ordered.subList(start, ordered.size()));
+    }
+
+    /** History days used for normal volume (fewer than {@link Config#minRelVolDays} = relative volume off). */
+    public int relVolDays() { return relVolDays; }
 
     /** 5-minute slot of the day (0 = 09:15–09:20). */
     static int slot(long millis) {

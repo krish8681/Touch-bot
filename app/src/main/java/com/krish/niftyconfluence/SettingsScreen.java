@@ -9,6 +9,7 @@ import android.widget.Toast;
 
 import com.krish.niftyconfluence.core.BotState;
 import com.krish.niftyconfluence.core.Config;
+import com.krish.niftyconfluence.core.SettingsCheck;
 
 import java.time.LocalDate;
 
@@ -72,19 +73,22 @@ final class SettingsScreen {
 
         col.addView(ui.button("Save settings", Ui.GREEN, v -> {
             try {
-                put("capital", capital, 10_000, 1e8);
-                put("risk_per_trade", risk, 500, 200_000);
-                put("daily_loss", daily, 500, 1e6);
-                put("max_trades", trades, 1, 20);
-                put("max_consec_losses", consec, 1, 10);
-                put("full_score", full, 1, 10);
-                put("half_score", half, 1, 10);
-                put("vix_spread", vix, 5, 80);
-                put("time_stop_min", timeStop, 2, 120);
-                put("lot_size", lot, 1, 5000);
-                put("max_lots", maxLots, 1, 100);
-                if (settings.config().halfScore > settings.config().fullScore) throw new IllegalArgumentException("Half-size score must not be above the full-size score");
+                // Check every box first; save only if all are fine (all or nothing).
+                java.util.Map<String, String> raw = new java.util.LinkedHashMap<>();
+                raw.put("capital", text(capital));
+                raw.put("risk_per_trade", text(risk));
+                raw.put("daily_loss", text(daily));
+                raw.put("max_trades", text(trades));
+                raw.put("max_consec_losses", text(consec));
+                raw.put("full_score", text(full));
+                raw.put("half_score", text(half));
+                raw.put("vix_spread", text(vix));
+                raw.put("time_stop_min", text(timeStop));
+                raw.put("lot_size", text(lot));
+                raw.put("max_lots", text(maxLots));
+                java.util.Map<String, Double> nums = SettingsCheck.numbers(raw);
                 String hol = dates(holidays);
+                settings.putAll(nums);
                 boolean newToken = !token.getText().toString().trim().isEmpty();
                 boolean listChanged = !list.getText().toString().trim().equals(settings.nifty50());
                 settings.saveExtraHolidays(hol);
@@ -142,19 +146,13 @@ final class SettingsScreen {
         }));
     }
 
-    private void put(String key, EditText e, double min, double max) {
-        String s = e.getText().toString().trim().replace(",", "");
-        double v;
-        try { v = Double.parseDouble(s); } catch (NumberFormatException ex) { throw new IllegalArgumentException("Not a number: " + s); }
-        if (v < min || v > max) throw new IllegalArgumentException(key.replace('_', ' ') + " must be between " + Ui.num(min) + " and " + Ui.num(max));
-        settings.put(key, v);
-    }
+    private static String text(EditText e) { return e.getText().toString(); }
 
     private static String dates(EditText e) {
         String s = e.getText().toString().trim();
         for (String d : s.split("[,\\s]+")) {
             if (d.isEmpty()) continue;
-            try { LocalDate.parse(d); } catch (RuntimeException ex) { throw new IllegalArgumentException("Holiday not a date (use yyyy-MM-dd): " + d); }
+            try { LocalDate.parse(d); } catch (RuntimeException ex) { throw new IllegalArgumentException("Holiday not a date (use yyyy-MM-dd): " + d + ". Nothing was saved."); }
         }
         return s;
     }

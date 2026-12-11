@@ -196,7 +196,7 @@ public final class BotService extends Service implements DhanLink.Host {
                 if (now - lastFiiRead > 10_000) {
                     lastFiiRead = now;
                     engine.setFiiBias(settings.fiiBiasToday());
-                    if (!settings.fiiSetToday()) FiiAuto.maybeFetch(this);  // waits 10 min between tries
+                    if (!settings.fiiSetToday()) FiiAuto.maybeFetch(BotService.this);  // waits 10 min between tries
                 }
                 publish();
                 if (now - lastNotifMillis > 5_000) { lastNotifMillis = now; alerts.updateStatus(statusLine()); }

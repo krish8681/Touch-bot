@@ -12,6 +12,7 @@ import android.text.SpannableStringBuilder;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsets;
 import android.widget.Button;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -95,11 +96,31 @@ public final class MainActivity extends Activity {
         }
         root.addView(tabBar);
         setContentView(root);
+        keepInsideSafeArea(root);
 
         if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, 1);
         Reminder.schedule(this);
         show(TAB_HOME);
+    }
+
+    /**
+     * Android 15 (targetSdk 35) draws the app under the status bar and the phone's
+     * back/home/recents buttons. Pad the whole screen by the size of those bars (and the
+     * keyboard, when it is open) so the title and the bottom tabs stay clear and tappable.
+     * Works for both gesture navigation and 3-button navigation.
+     */
+    private void keepInsideSafeArea(View root) {
+        if (Build.VERSION.SDK_INT < 30) return; // older Android already keeps the app inside the bars
+        getWindow().setDecorFitsSystemWindows(false);
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            android.graphics.Insets bars = insets.getInsets(
+                    WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout());
+            android.graphics.Insets ime = insets.getInsets(WindowInsets.Type.ime());
+            v.setPadding(bars.left, bars.top, bars.right, Math.max(bars.bottom, ime.bottom));
+            return WindowInsets.CONSUMED;
+        });
+        root.requestApplyInsets();
     }
 
     @Override protected void onResume() { super.onResume(); handler.post(refresher); }

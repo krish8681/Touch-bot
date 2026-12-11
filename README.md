@@ -81,7 +81,7 @@ The order, feed and token code is reused from Nifty Regime Bot v2.0.
 
 ## Install
 
-1. Download `NiftyConfluence-v1.0-release.apk` from the GitHub release `nifty-confluence-v1.0`.
+1. Download `NiftyConfluence-v1.1-release.apk` from the GitHub release `nifty-confluence-v1.1`.
 2. Settings: Dhan client ID and access token, max loss per trade, lot size (tick "I checked"). Save.
 3. Home: Start bot → wait for the self-test ticks → set FII bias → Start trading.
 4. Set the app's battery use to Unrestricted so Android does not stop it.
